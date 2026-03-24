@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>為替相場分析 |真央ゼミ C＆R大学</title>
+  <meta name="keywords" content="為替相場,分析,円相場,真央ゼミ">
+  <meta name="description" content="真央ゼミの為替相場分析ページです。主要通貨ペアのレートと推移を確認できます。">
+  <link rel="stylesheet" href="css/common.css">
+  <link href="https://fonts.googleapis.com/css?family=Montserrat" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    .forex-grid {
+      display: flex;
+      gap: 20px;
+      flex-wrap: wrap;
+      margin-bottom: 30px;
+    }
+    .rate-card {
+      flex: 1;
+      min-width: 180px;
+      border: 1px solid #ddd;
+      border-radius: 6px;
+      padding: 20px;
+      text-align: center;
+      background: #f9f9f9;
+    }
+    .rate-card .pair {
+      font-family: "Montserrat", sans-serif;
+      font-size: 1.1em;
+      color: #555;
+      margin-bottom: 8px;
+    }
+    .rate-card .rate {
+      font-size: 2em;
+      font-weight: bold;
+      color: #01183d;
+    }
+    .rate-card .change {
+      font-size: 0.9em;
+      margin-top: 4px;
+    }
+    .change.up   { color: #e05; }
+    .change.down { color: #2c9795; }
+    .chart-container {
+      position: relative;
+      width: 100%;
+      height: 350px;
+      margin-bottom: 30px;
+    }
+    .loading {
+      text-align: center;
+      color: #999;
+      padding: 20px;
+      font-style: italic;
+    }
+    .error-msg {
+      color: #c00;
+      text-align: center;
+      padding: 10px;
+    }
+    .updated-at {
+      font-size: 0.85em;
+      color: #888;
+      text-align: right;
+      margin-top: -20px;
+      margin-bottom: 20px;
+    }
+    .currency-selector {
+      margin-bottom: 16px;
+    }
+    .currency-selector label {
+      margin-right: 16px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+
+<body>
+  <header>
+    <nav>
+      <ul>
+        <li><a href="index.html">TOP</a></li>
+        <li><a href="member.html">MEMBER</a></li>
+        <li><a href="works.html">WORKS</a></li>
+        <li><a href="forex.html">FOREX</a></li>
+      </ul>
+    </nav>
+    <h1>為替相場分析</h1>
+    <p>主要通貨ペアのリアルタイムレートと推移</p>
+  </header>
+
+  <main>
+    <!-- 現在レート -->
+    <div class="row">
+      <h2>現在のレート（対円）</h2>
+      <div id="rate-cards" class="forex-grid">
+        <div class="loading">レートを取得中...</div>
+      </div>
+      <p id="updated-at" class="updated-at"></p>
+    </div>
+
+    <!-- 推移グラフ -->
+    <div class="row">
+      <h2>過去30日間の推移</h2>
+      <div class="currency-selector" id="currency-selector"></div>
+      <div class="chart-container">
+        <canvas id="forexChart"></canvas>
+      </div>
+    </div>
+
+    <!-- 分析コメント -->
+    <div class="row">
+      <h2>分析メモ</h2>
+      <table>
+        <tbody>
+          <tr>
+            <th>USD/JPY</th>
+            <td>米ドル円相場。米国の金利動向や経済指標に敏感に反応します。</td>
+          </tr>
+          <tr>
+            <th>EUR/JPY</th>
+            <td>ユーロ円相場。欧州中央銀行（ECB）の政策や欧州経済の影響を受けます。</td>
+          </tr>
+          <tr>
+            <th>GBP/JPY</th>
+            <td>英ポンド円相場。ブレグジット後の英国経済や英中銀（BOE）政策が注目されます。</td>
+          </tr>
+          <tr>
+            <th>AUD/JPY</th>
+            <td>豪ドル円相場。資源価格や中国経済の動向と連動しやすい特徴があります。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+
+  <footer>
+    <p>本サイトは、書籍「わかばちゃんと学ぶGit使い方入門」の練習用素材です</p>
+  </footer>
+
+  <script>
+    const BASE = 'JPY';
+    const CURRENCIES = ['USD', 'EUR', 'GBP', 'AUD'];
+    const LABELS = { USD: '米ドル', EUR: 'ユーロ', GBP: '英ポンド', AUD: '豪ドル' };
+    const COLORS = { USD: '#2c9795', EUR: '#01183d', GBP: '#f90', AUD: '#e05' };
+
+    let chartInstance = null;
+    let selectedCurrency = 'USD';
+
+    /* ---------- 現在レートの取得 ---------- */
+    async function fetchLatestRates() {
+      const symbols = CURRENCIES.join(',');
+      const res = await fetch(`https://api.frankfurter.app/latest?from=${BASE}&to=${symbols}`);
+      if (!res.ok) throw new Error('Failed to fetch rates');
+      return res.json();
+    }
+
+    function renderRateCards(data) {
+      const container = document.getElementById('rate-cards');
+      container.innerHTML = '';
+      CURRENCIES.forEach(cur => {
+        const rateRaw = data.rates[cur];
+        if (!rateRaw) return;
+        // rate is JPY per 1 unit of cur → invert to get units per JPY, then re-invert
+        // Frankfurter: from=JPY means 1 JPY = X cur; we want 1 cur = ? JPY
+        const rate = (1 / rateRaw).toFixed(2);
+        const card = document.createElement('div');
+        card.className = 'rate-card';
+        card.innerHTML = `
+          <div class="pair">${cur}/${BASE}</div>
+          <div class="rate">${rate}</div>
+          <div class="pair">${LABELS[cur]}</div>
+        `;
+        container.appendChild(card);
+      });
+      const d = new Date(data.date);
+      document.getElementById('updated-at').textContent =
+        `基準日: ${d.toLocaleDateString('ja-JP')}（Frankfurter API）`;
+    }
+
+    /* ---------- 過去30日データの取得 ---------- */
+    async function fetchHistory(currency) {
+      const end = new Date();
+      const start = new Date();
+      start.setDate(start.getDate() - 30);
+      const fmt = d => d.toISOString().slice(0, 10);
+      const res = await fetch(
+        `https://api.frankfurter.app/${fmt(start)}..${fmt(end)}?from=${BASE}&to=${currency}`
+      );
+      if (!res.ok) throw new Error('Failed to fetch history');
+      return res.json();
+    }
+
+    function renderChart(data, currency) {
+      const dates = Object.keys(data.rates).sort();
+      // invert: 1 JPY = X cur → 1 cur = 1/X JPY
+      const values = dates.map(d => (1 / data.rates[d][currency]).toFixed(4));
+
+      const ctx = document.getElementById('forexChart').getContext('2d');
+      if (chartInstance) chartInstance.destroy();
+
+      chartInstance = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: dates,
+          datasets: [{
+            label: `${currency}/JPY`,
+            data: values,
+            borderColor: COLORS[currency],
+            backgroundColor: COLORS[currency] + '22',
+            borderWidth: 2,
+            pointRadius: 2,
+            fill: true,
+            tension: 0.3
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: true, position: 'top' },
+            tooltip: {
+              callbacks: {
+                label: ctx => `${ctx.parsed.y} 円`
+              }
+            }
+          },
+          scales: {
+            x: {
+              ticks: {
+                maxTicksLimit: 10,
+                maxRotation: 0
+              }
+            },
+            y: {
+              ticks: {
+                callback: v => `${v} 円`
+              }
+            }
+          }
+        }
+      });
+    }
+
+    /* ---------- 通貨セレクター ---------- */
+    function buildSelector() {
+      const wrap = document.getElementById('currency-selector');
+      CURRENCIES.forEach(cur => {
+        const label = document.createElement('label');
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = 'currency';
+        radio.value = cur;
+        if (cur === selectedCurrency) radio.checked = true;
+        radio.addEventListener('change', async () => {
+          selectedCurrency = cur;
+          try {
+            const hist = await fetchHistory(cur);
+            renderChart(hist, cur);
+          } catch (e) {
+            console.error(e);
+          }
+        });
+        label.appendChild(radio);
+        label.appendChild(document.createTextNode(` ${cur} (${LABELS[cur]})`));
+        wrap.appendChild(label);
+      });
+    }
+
+    /* ---------- 初期化 ---------- */
+    (async () => {
+      buildSelector();
+      try {
+        const [latest, history] = await Promise.all([
+          fetchLatestRates(),
+          fetchHistory(selectedCurrency)
+        ]);
+        renderRateCards(latest);
+        renderChart(history, selectedCurrency);
+      } catch (e) {
+        document.getElementById('rate-cards').innerHTML =
+          `<p class="error-msg">データの取得に失敗しました。インターネット接続をご確認ください。</p>`;
+        console.error(e);
+      }
+    })();
+  </script>
+</body>
+</html>
